@@ -1,0 +1,520 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1f2430;
+  background: #f4f5f8;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 20% 52% 28%;
+  height: 100%;
+}
+
+.column {
+  min-width: 0; /* щоб довгий контент не розпирав колонку */
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.column--left,
+.column--right {
+  background: #ffffff;
+}
+
+.column--left {
+  border-right: 1px solid #e2e5ec;
+}
+
+.column--right {
+  border-left: 1px solid #e2e5ec;
+}
+
+/* Права колонка не скролиться сама: скролить тільки список повідомлень чату. */
+.column--right {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  overflow: hidden;
+}
+
+/* Центральна колонка не скролиться сама — скролить тільки .pdf-scroll,
+   щоб не було вкладених скролів. */
+.column--center {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  /* Скролбар завжди на місці: ширина сторінок рахується від clientWidth, і якщо скролбар
+     з'являється/зникає, ширина стрибає -> сторінки перераховуються по колу (зум "ламається"). */
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  border: 1px solid #e2e5ec;
+  border-radius: 8px;
+  background: #e9ebf0;
+}
+
+/* Сторінки по центру; при збільшенні ширші за колонку — скролимо вліво/вправо */
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  min-width: 100%;
+  padding: 16px;
+}
+
+/* Блок сторінки: розмір міняється миттєво при зумі, canvas усередині розтягується до перемальовки */
+.pdf-page-box {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+.pdf-page-inner {
+  transform-origin: 0 0;
+}
+
+/* Хост сторінки: canvas + текстовий шар (.textLayer з pdf_viewer.css) */
+.pdf-page-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pdf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pdf-status {
+  margin: 0;
+  color: #6b7280;
+}
+
+.column h1,
+.column h2 {
+  margin-top: 0;
+}
+
+/* ---------- Ліве меню: предмети і файли ---------- */
+
+.column--left {
+  padding: 16px 12px;
+}
+
+.file-title {
+  margin: 0 0 12px;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.menu h2 {
+  margin: 0 0 12px 8px;
+  font-size: 16px;
+}
+
+.menu-status {
+  margin: 8px;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.menu-subjects,
+.menu-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-files {
+  padding-left: 16px;
+}
+
+/* Рядок предмета або файлу: основна кнопка + ⋮ */
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+
+.menu-row:hover {
+  background: #f4f5f8;
+}
+
+.menu-row.is-active,
+.menu-row.is-active:hover {
+  background: #e6efff;
+}
+
+.menu-row__main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-row.is-active .menu-row__name {
+  color: #2457c5;
+  font-weight: 600;
+}
+
+.menu-row--subject .menu-row__name {
+  font-weight: 600;
+}
+
+.menu-chevron {
+  flex: none;
+  width: 12px;
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.menu-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.menu-file__icon {
+  flex: none;
+  font-size: 13px;
+}
+
+/* Кнопки «+ Новий предмет» / «+ Додати файл» */
+.menu-add {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px dashed #cfd4de;
+  border-radius: 6px;
+  background: none;
+  color: #4b5563;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-add:hover:not(:disabled) {
+  background: #f4f5f8;
+}
+
+.menu-add:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.menu-add--file {
+  margin-top: 0;
+  border-color: transparent;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+/* Інлайн-поле введення */
+.menu-inline {
+  padding: 2px 0;
+}
+
+.menu-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #9bb7f0;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+}
+
+.menu-input:focus-visible {
+  outline: 2px solid #c9dafc;
+  outline-offset: 0;
+}
+
+.menu-input[aria-invalid='true'] {
+  border-color: #d14343;
+}
+
+.menu-error {
+  margin: 4px 8px 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.menu-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #f5c2c2;
+  border-radius: 6px;
+  background: #fdecec;
+  color: #9b1c1c;
+  font-size: 13px;
+}
+
+.menu-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2457c5;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Підтвердження видалення */
+.menu-confirm {
+  padding: 6px 8px;
+  border: 1px solid #f5c2c2;
+  border-radius: 6px;
+  background: #fff7f7;
+}
+
+.menu-confirm__text {
+  margin: 0 0 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.menu-confirm__buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.menu-btn {
+  padding: 3px 12px;
+  border: 1px solid #cfd4de;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.menu-btn:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.menu-btn--danger {
+  border-color: #d14343;
+  background: #d14343;
+  color: #ffffff;
+}
+
+/* ⋮ і випадне меню дій */
+.row-menu {
+  position: relative;
+  flex: none;
+}
+
+.row-menu__btn {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #6b7280;
+  font: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.menu-row:hover .row-menu__btn,
+.row-menu__btn:focus-visible,
+.row-menu__btn[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.row-menu__btn:hover {
+  background: #e2e5ec;
+}
+
+/* На тач-екранах hover немає — ⋮ показуємо завжди */
+@media (hover: none) {
+  .row-menu__btn {
+    opacity: 1;
+  }
+}
+
+.row-menu__list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  min-width: 150px;
+  margin: 2px 0 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid #e2e5ec;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.row-menu__item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu__item:hover {
+  background: #f4f5f8;
+}
+
+.row-menu__item--danger {
+  color: #b42318;
+}
+
+/* ---------- Права колонка: чат про PDF ---------- */
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.backend-status {
+  flex: none;
+  margin: 8px 0 0;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.chat__header {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.chat__header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.chat__list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chat__hint {
+  margin: 0;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.chat__msg {
+  max-width: 92%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat__msg--user {
+  align-self: flex-end;
+  background: #e6efff;
+}
+
+.chat__msg--model {
+  align-self: flex-start;
+  background: #f4f5f8;
+}
+
+.chat__msg--pending {
+  color: #6b7280;
+}
+
+.chat__error {
+  padding: 8px 10px;
+  border: 1px solid #f5c2c2;
+  border-radius: 6px;
+  background: #fdecec;
+  color: #9b1c1c;
+  font-size: 13px;
+}
+
+.chat__form {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chat__input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #cfd4de;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  resize: none;
+}
+
+.chat__input:focus-visible {
+  border-color: #9bb7f0;
+  outline: 2px solid #c9dafc;
+  outline-offset: 0;
+}
+
+.chat__send {
+  align-self: flex-end;
+}

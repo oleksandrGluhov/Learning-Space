@@ -96,6 +96,19 @@ func (h *Handler) uploadFile(c *gin.Context) {
 		return
 	}
 
+	// Перевірка тексту не повинна валити завантаження: якщо вона не вдалась,
+	// файл лишається без ознаки (hasText = null) і розпізнавання для нього не пропонується.
+	var hasText *bool
+	var pageCount *int
+	if h.ocr != nil {
+		info, err := h.ocr.Inspect(c.Request.Context(), finalPath)
+		if err != nil {
+			log.Printf("не вдалося перевірити текст у %s: %v", storedName, err)
+		} else {
+			hasText, pageCount = &info.HasText, &info.PageCount
+		}
+	}
+
 	// Ім'я файлу приходить від клієнта: Postgres не приймає невалідний UTF-8.
 	original := filepath.Base(strings.ToValidUTF8(header.Filename, "�"))
 	created, err := h.store.CreateFile(c.Request.Context(), store.File{
@@ -105,6 +118,8 @@ func (h *Handler) uploadFile(c *gin.Context) {
 		StoredName:   storedName,
 		MimeType:     "application/pdf",
 		SizeBytes:    header.Size,
+		HasText:      hasText,
+		PageCount:    pageCount,
 	})
 	if err != nil {
 		// Запис у БД не створився, тож файл на диску нікому не потрібен.

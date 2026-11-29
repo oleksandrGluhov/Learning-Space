@@ -13,19 +13,25 @@ import (
 
 	"learnin-space/internal/ai"
 	"learnin-space/internal/config"
+	"learnin-space/internal/ocr"
 	"learnin-space/internal/store"
 )
 
 type Handler struct {
 	store *store.Store
 	cfg   config.Config
-	ai    ai.Client // nil, якщо AI_API_KEY не задано
+	ai    ai.Client   // nil, якщо AI_API_KEY не задано
+	ocr   *ocr.Worker // nil вимикає розпізнавання
 }
 
 // NewRouter збирає всі маршрути. aiClient може бути nil — тоді ендпоінти ШІ відповідають 503.
 func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client) *gin.Engine {
 	h := &Handler{store: s, cfg: cfg, ai: aiClient}
+	return h.routes()
+}
 
+// routes — єдине місце, де реєструються маршрути.
+func (h *Handler) routes() *gin.Engine {
 	r := gin.Default() // з коробки: логування запитів і recover від паніки
 	r.MaxMultipartMemory = 8 << 20
 
@@ -44,6 +50,7 @@ func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client) *gin.Engin
 		api.GET("/files/:id/content", h.fileContent)
 		api.GET("/files/:id/highlights", h.listHighlights)
 		api.POST("/files/:id/highlights", h.createHighlight)
+		api.POST("/files/:id/ocr", h.startOCR)
 
 		api.DELETE("/highlights/:id", h.deleteHighlight)
 

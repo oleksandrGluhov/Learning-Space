@@ -18,14 +18,22 @@ type File struct {
 	SizeBytes    int64     `json:"sizeBytes"`
 	Position     int       `json:"position"`
 	CreatedAt    time.Time `json:"createdAt"`
+
+	// Розпізнавання. nil (NULL) — файл завантажено до появи розпізнавання або перевірка не вдалася.
+	HasText   *bool   `json:"hasText"`   // чи є в документі текст (false — скан)
+	PageCount *int    `json:"pageCount"` // кількість сторінок
+	OCRStatus *string `json:"ocrStatus"` // nil, running, done або failed
+	OCRError  *string `json:"ocrError"`  // коротке узагальнене повідомлення про помилку
 }
 
-const fileColumns = `id, subject_id, name, original_name, stored_name, mime_type, size_bytes, position, created_at`
+const fileColumns = `id, subject_id, name, original_name, stored_name, mime_type, size_bytes, position, created_at,
+	has_text, page_count, ocr_status, ocr_error`
 
 func scanFile(r pgx.CollectableRow) (File, error) {
 	var f File
 	err := r.Scan(&f.ID, &f.SubjectID, &f.Name, &f.OriginalName, &f.StoredName,
-		&f.MimeType, &f.SizeBytes, &f.Position, &f.CreatedAt)
+		&f.MimeType, &f.SizeBytes, &f.Position, &f.CreatedAt,
+		&f.HasText, &f.PageCount, &f.OCRStatus, &f.OCRError)
 	return f, err
 }
 
@@ -54,11 +62,11 @@ func (s *Store) listFilesBySubject(ctx context.Context, subjectID int64) ([]File
 // CreateFile додає запис про файл в кінець списку предмета.
 func (s *Store) CreateFile(ctx context.Context, f File) (File, error) {
 	row, err := s.pool.Query(ctx,
-		`INSERT INTO files (subject_id, name, original_name, stored_name, mime_type, size_bytes, position)
+		`INSERT INTO files (subject_id, name, original_name, stored_name, mime_type, size_bytes, position, has_text, page_count)
 		 VALUES ($1, $2, $3, $4, $5, $6,
-		         (SELECT COALESCE(MAX(position), 0) + 1 FROM files WHERE subject_id = $1))
+		         (SELECT COALESCE(MAX(position), 0) + 1 FROM files WHERE subject_id = $1), $7, $8)
 		 RETURNING `+fileColumns,
-		f.SubjectID, f.Name, f.OriginalName, f.StoredName, f.MimeType, f.SizeBytes)
+		f.SubjectID, f.Name, f.OriginalName, f.StoredName, f.MimeType, f.SizeBytes, f.HasText, f.PageCount)
 	if err != nil {
 		return File{}, mapFileErr(err)
 	}

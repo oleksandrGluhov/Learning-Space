@@ -22,6 +22,9 @@ var ErrQueueFull = errors.New(MsgQueueFull)
 // Місткість черги в пам'яті.
 const queueSize = 64
 
+// MsgInterrupted — повідомлення для файлів, розпізнавання яких обірвав перезапуск сервера.
+const MsgInterrupted = "розпізнавання перервано перезапуском сервера"
+
 // Узагальнені повідомлення для користувача. Сирі помилки движка йдуть лише в лог:
 // вони можуть містити шляхи на диску.
 const (
@@ -88,7 +91,21 @@ func (w *Worker) process(ctx context.Context, job Job) {
 		return
 	}
 
+	// Повторний запуск після помилки розпізнає лише сторінки, яких ще немає в базі.
+	saved, err := w.store.OCRPageNumbers(jobCtx, job.FileID)
+	if err != nil {
+		if jobCtx.Err() != nil {
+			return
+		}
+		log.Printf("розпізнавання файлу %d, збережені сторінки: %v", job.FileID, err)
+		w.fail(ctx, job.FileID, msgSaveFailed)
+		return
+	}
+
 	for page := 1; page <= job.PageCount; page++ {
+		if saved[page] {
+			continue
+		}
 		words, err := w.engine.RecognizePage(jobCtx, job.Path, page)
 		if err != nil {
 			if jobCtx.Err() != nil {

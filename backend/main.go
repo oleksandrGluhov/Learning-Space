@@ -56,6 +56,13 @@ func main() {
 	if err := engine.Check(ctx); err != nil {
 		log.Fatalf("розпізнавання: %v", err)
 	}
+	// Після перезапуску жодне розпізнавання не йде, а черга в пам'яті втрачена: «триває» стає «помилка».
+	// Користувач запускає знову через «Повторити». Це має статись до воркера і сервера.
+	if n, err := st.ResetRunningOCR(ctx, ocr.MsgInterrupted); err != nil {
+		log.Fatalf("скидання статусів розпізнавання: %v", err)
+	} else if n > 0 {
+		log.Printf("розпізнавання перервано перезапуском: %d файл(ів) позначено як помилку", n)
+	}
 	worker := ocr.NewWorker(engine, st)
 	workerDone := make(chan struct{})
 	go func() {

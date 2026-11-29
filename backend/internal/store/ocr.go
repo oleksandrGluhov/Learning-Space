@@ -109,3 +109,34 @@ func (s *Store) FailOCR(ctx context.Context, fileID int64, msg string) error {
 		 WHERE id = $1 AND ocr_status = 'running'`, fileID, msg)
 	return err
 }
+
+// ResetRunningOCR переводить усі розпізнавання, що лишились у стані running, у failed з повідомленням msg.
+// Викликається при старті, до воркера і сервера: після перезапуску процесу жодне розпізнавання насправді
+// не йде, а черга в пам'яті втрачена. Повертає кількість змінених файлів.
+func (s *Store) ResetRunningOCR(ctx context.Context, msg string) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE files SET ocr_status = 'failed', ocr_error = left($1, 200)
+		 WHERE ocr_status = 'running'`, msg)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// OCRPageNumbers віддає номери сторінок файлу, які вже розпізнані й збережені (порожня мапа, не nil).
+// За ними повторний запуск пропускає зроблене.
+func (s *Store) OCRPageNumbers(ctx context.Context, fileID int64) (map[int]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT page FROM ocr_pages WHERE file_id = $1`, fileID)
+	if err != nil {
+		return nil, err
+	}
+	pages, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		return nil, err
+	}
+	saved := make(map[int]bool, len(pages))
+	for _, p := range pages {
+		saved[p] = true
+	}
+	return saved, nil
+}

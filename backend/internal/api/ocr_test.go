@@ -27,6 +27,7 @@ type fakeEngine struct {
 	inspectErr error
 	failPages  map[int]int   // скільки разів ще падати на сторінці
 	gate       chan struct{} // не nil: RecognizePage чекає, доки його закриють
+	started    chan int      // не nil: номер сторінки надсилається (без блокування) при вході в RecognizePage
 
 	mu    sync.Mutex
 	calls []int
@@ -40,6 +41,13 @@ func (f *fakeEngine) RecognizePage(ctx context.Context, _ string, page int) ([]s
 	f.mu.Lock()
 	f.calls = append(f.calls, page)
 	f.mu.Unlock()
+
+	if f.started != nil {
+		select {
+		case f.started <- page:
+		default:
+		}
+	}
 
 	if f.gate != nil {
 		select {
@@ -336,5 +344,112 @@ func TestOCRFailureMessage(t *testing.T) {
 		if p.Page != i+1 {
 			t.Errorf("сторінка #%d має номер %d", i+1, p.Page)
 		}
+	}
+}
+
+// waitStarted чекає, доки движок почне розпізнавати сторінку (до 2 с).
+func waitStarted(t *testing.T, started <-chan int) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("движок не почав розпізнавання за 2 с")
+	}
+}
+
+// ocrState дістає з GET /api/subjects поточні ocrStatus і ocrError файлу.
+func ocrState(t *testing.T, r http.Handler, fileID int64) (string, string) {
+	t.Helper()
+	for _, s := range decode[[]store.Subject](t, doJSON(r, "GET", "/api/subjects", nil)) {
+		for _, f := range s.Files {
+			if f.ID == fileID {
+				var status, msg string
+				if f.OCRStatus != nil {
+					status = *f.OCRStatus
+				}
+				if f.OCRError != nil {
+					msg = *f.OCRError
+				}
+				return status, msg
+			}
+		}
+	}
+	t.Fatalf("файл %d не знайдено", fileID)
+	return "", ""
+}
+
+// D-09, STAT-02: розпізнавання, обірване перезапуском, після старту показується як помилка,
+// а «Повторити» доводить його до кінця.
+func TestOCRResetInterrupted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	st := testStore(t)
+	cfg := config.Config{UploadDir: t.TempDir(), MaxUploadBytes: 1 << 20}
+
+	fake1 := &fakeEngine{
+		info:    ocr.Info{HasText: false, PageCount: 2},
+		gate:    make(chan struct{}), // ніколи не закривається: розпізнавання «зависає»
+		started: make(chan int, 4),
+	}
+	w1, stop1 := startOCRWorker(t, st, fake1)
+	r1 := NewRouter(st, cfg, nil, w1)
+
+	f := uploadScan(t, r1)
+	wantStatus(t, doJSON(r1, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitStarted(t, fake1.started)
+	stop1() // процес «помер», статус у базі лишився running
+
+	if status, _ := ocrState(t, r1, f.ID); status != store.OCRRunning {
+		t.Fatalf("до скидання очікували running, є %q", status)
+	}
+
+	n, err := st.ResetRunningOCR(context.Background(), ocr.MsgInterrupted)
+	if err != nil || n != 1 {
+		t.Fatalf("ResetRunningOCR: %d, %v", n, err)
+	}
+	status, msg := ocrState(t, r1, f.ID)
+	if status != store.OCRFailed || msg != ocr.MsgInterrupted {
+		t.Fatalf("після скидання: %q, %q", status, msg)
+	}
+
+	// Новий «процес»: свій воркер, та сама папка завантажень.
+	fake2 := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 2}}
+	w2, _ := startOCRWorker(t, st, fake2)
+	r2 := NewRouter(st, cfg, nil, w2)
+	wantStatus(t, doJSON(r2, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r2, f.ID, store.OCRDone)
+
+	pages, err := st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 2 || pages[0].Page != 1 || pages[1].Page != 2 {
+		t.Fatalf("очікували сторінки 1 і 2: %+v, %v", pages, err)
+	}
+}
+
+// OCR-04, STOR-03, D-08: повтор розпізнає лише відсутні сторінки, дублів немає.
+func TestOCRRetrySkipsSavedPages(t *testing.T) {
+	fake := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 3}, failPages: map[int]int{2: 1}}
+	r, st, _ := setupOCR(t, fake)
+
+	f := uploadScan(t, r)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, f.ID, store.OCRFailed)
+
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, f.ID, store.OCRDone)
+
+	if got := fake.pageCalls(); len(got) != 4 || got[0] != 1 || got[1] != 2 || got[2] != 2 || got[3] != 3 {
+		t.Errorf("очікували виклики [1 2 2 3], є %v", got)
+	}
+	pages, err := st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 3 {
+		t.Fatalf("очікували 3 сторінки: %+v, %v", pages, err)
+	}
+	for i, p := range pages {
+		if p.Page != i+1 {
+			t.Errorf("сторінка #%d має номер %d", i+1, p.Page)
+		}
+	}
+	saved, err := st.OCRPageNumbers(context.Background(), f.ID)
+	if err != nil || len(saved) != 3 {
+		t.Errorf("OCRPageNumbers: %v, %v", saved, err)
 	}
 }

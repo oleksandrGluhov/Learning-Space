@@ -14,6 +14,7 @@ import (
 	"learnin-space/internal/api"
 	"learnin-space/internal/config"
 	"learnin-space/internal/db"
+	"learnin-space/internal/ocr"
 	"learnin-space/internal/store"
 )
 
@@ -49,9 +50,23 @@ func main() {
 		log.Println("ШІ вимкнено: AI_API_KEY не задано")
 	}
 
+	// Один store на воркер і роутер. Без tesseract і Poppler бекенд не стартує.
+	st := store.New(pool)
+	engine := ocr.NewTesseract(cfg.TesseractPath, cfg.PopplerPath)
+	if err := engine.Check(ctx); err != nil {
+		log.Fatalf("розпізнавання: %v", err)
+	}
+	worker := ocr.NewWorker(engine, st)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		worker.Run(ctx)
+	}()
+	log.Println("розпізнавання тексту увімкнено (tesseract, мови ukr+eng)")
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           api.NewRouter(store.New(pool), cfg, aiClient, nil),
+		Handler:           api.NewRouter(st, cfg, aiClient, worker),
 		ReadHeaderTimeout: 10 * time.Second, // без Read/WriteTimeout: великі PDF вантажаться довго
 	}
 
@@ -69,5 +84,11 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown: %v", err)
+	}
+	// ctx уже скасовано, тож воркер зупиняє дочірні процеси через їхні контексти; чекаємо, поки він вийде.
+	select {
+	case <-workerDone:
+	case <-shutdownCtx.Done():
+		log.Println("воркер розпізнавання не встиг зупинитись")
 	}
 }

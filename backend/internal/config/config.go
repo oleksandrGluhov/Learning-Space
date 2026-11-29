@@ -21,6 +21,11 @@ type Config struct {
 	AIAPIKey  string
 	AIModel   string
 	AIBaseURL string
+
+	// Розпізнавання тексту: tesseract з мовами ukr і eng та Poppler (pdftoppm, pdftotext, pdfinfo) обов'язкові,
+	// без них бекенд не запускається. PopplerPath — папка з трьома програмами Poppler, порожня означає PATH.
+	TesseractPath string
+	PopplerPath   string
 }
 
 // Load читає .env (з backend/ або з кореня репозиторію, якщо він є)
@@ -36,6 +41,9 @@ func Load() (Config, error) {
 		AIAPIKey:    os.Getenv("AI_API_KEY"),
 		AIModel:     getenv("AI_MODEL", "meta/llama-3.3-70b-instruct"),
 		AIBaseURL:   getenv("AI_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+
+		TesseractPath: getenv("TESSERACT_PATH", "tesseract"),
+		PopplerPath:   os.Getenv("POPPLER_PATH"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL не задано (скопіюй .env.example у .env)")

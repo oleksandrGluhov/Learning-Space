@@ -7,6 +7,7 @@ import RowMenu from './RowMenu.jsx'
 const OCR_BADGE = {
   running: 'розпізнається…',
   done: '✓ розпізнано',
+  failed: '⚠ помилка',
 }
 
 /**
@@ -25,7 +26,15 @@ export default function FileItem({ file, active, mode, onSelect, onMode, onRenam
 
   const status = file.ocrStatus ?? null
   // Пункт запуску залежить лише від hasText === false: старі файли (null) і документи з текстом його не мають.
-  const canOcr = file.hasText === false && status === null
+  // Після збою той самий пункт називається «Повторити»; обидва одночасно ніколи не показуються.
+  const canOcr = file.hasText === false && (status === null || status === 'failed')
+  const failed = status === 'failed'
+  // Підказка значка помилки (title і aria-label); ocrError приходить від бекенду вже узагальненим.
+  const failedHint = failed
+    ? file.ocrError
+      ? `Розпізнавання не вдалося: ${file.ocrError}. Виберіть «Повторити» в меню файлу.`
+      : 'Розпізнавання не вдалося. Виберіть «Повторити» в меню файлу.'
+    : undefined
 
   // Помилка запуску не йде нагору: RowMenu ігнорує повернений проміс.
   const runOcr = async () => {
@@ -75,14 +84,14 @@ export default function FileItem({ file, active, mode, onSelect, onMode, onRenam
           <span className="menu-row__name">{file.name}</span>
         </button>
         {status && (
-          <span className={`ocr-badge ocr-badge--${status}`} role="status">
+          <span className={`ocr-badge ocr-badge--${status}`} role="status" title={failedHint} aria-label={failedHint}>
             {OCR_BADGE[status]}
           </span>
         )}
         <RowMenu
           label={`Дії для файлу ${file.name}`}
           items={[
-            ...(canOcr ? [{ label: 'Розпізнати текст', onClick: runOcr }] : []),
+            ...(canOcr ? [{ label: failed ? 'Повторити' : 'Розпізнати текст', onClick: runOcr }] : []),
             { label: 'Перейменувати', onClick: () => onMode('rename') },
             { label: 'Видалити', danger: true, onClick: () => onMode('delete') },
           ]}

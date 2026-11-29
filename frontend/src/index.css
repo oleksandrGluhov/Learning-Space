@@ -229,6 +229,10 @@ body {
   white-space: nowrap;
 }
 
+.ocr-badge--failed {
+  color: #b42318;
+}
+
 /* Кнопки «+ Новий предмет» / «+ Додати файл» */
 .menu-add {
   display: block;

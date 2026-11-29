@@ -1,12 +1,42 @@
+import { useEffect, useState } from 'react'
 import ConfirmDelete from './ConfirmDelete.jsx'
 import InlineInput from './InlineInput.jsx'
 import RowMenu from './RowMenu.jsx'
 
+// Підписи значка стану розпізнавання.
+const OCR_BADGE = {
+  running: 'розпізнається…',
+  done: '✓ розпізнано',
+}
+
 /**
  * Рядок файлу. `mode`: null | 'rename' | 'delete'.
- * onSelect — відкрити; onMode — перемкнути режим; onRename(name) і onDelete() — async.
+ * onSelect — відкрити; onMode — перемкнути режим; onRename(name), onDelete() і onOcr() — async
+ * (onOcr запускає розпізнавання і відхиляється з Error, текст якого прийшов із сервера).
  */
-export default function FileItem({ file, active, mode, onSelect, onMode, onRename, onDelete }) {
+export default function FileItem({ file, active, mode, onSelect, onMode, onRename, onDelete, onOcr }) {
+  // Хуки мають виконуватися на кожному рендері, тому стоять перед ранніми return.
+  const [startError, setStartError] = useState(null)
+
+  // Після наступного перезавантаження списку рядок помилки запуску зникає.
+  useEffect(() => {
+    setStartError(null)
+  }, [file])
+
+  const status = file.ocrStatus ?? null
+  // Пункт запуску залежить лише від hasText === false: старі файли (null) і документи з текстом його не мають.
+  const canOcr = file.hasText === false && status === null
+
+  // Помилка запуску не йде нагору: RowMenu ігнорує повернений проміс.
+  const runOcr = async () => {
+    setStartError(null)
+    try {
+      await onOcr()
+    } catch (err) {
+      if (err.name !== 'AbortError') setStartError(err.message)
+    }
+  }
+
   if (mode === 'rename') {
     return (
       <li className="menu-file">
@@ -44,14 +74,25 @@ export default function FileItem({ file, active, mode, onSelect, onMode, onRenam
           </span>
           <span className="menu-row__name">{file.name}</span>
         </button>
+        {status && (
+          <span className={`ocr-badge ocr-badge--${status}`} role="status">
+            {OCR_BADGE[status]}
+          </span>
+        )}
         <RowMenu
           label={`Дії для файлу ${file.name}`}
           items={[
+            ...(canOcr ? [{ label: 'Розпізнати текст', onClick: runOcr }] : []),
             { label: 'Перейменувати', onClick: () => onMode('rename') },
             { label: 'Видалити', danger: true, onClick: () => onMode('delete') },
           ]}
         />
       </div>
+      {startError && (
+        <p className="menu-error" role="alert">
+          {startError}
+        </p>
+      )}
     </li>
   )
 }

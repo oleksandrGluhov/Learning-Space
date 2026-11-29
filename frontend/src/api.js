@@ -44,6 +44,8 @@ export const uploadFile = (subjectId, file) => {
 }
 export const renameFile = (id, name) => request('PATCH', `/api/files/${id}`, { name })
 export const deleteFile = (id) => request('DELETE', `/api/files/${id}`)
+// Запускає фонове розпізнавання PDF без тексту; відповідь приходить одразу з ocrStatus 'running'.
+export const startOcr = (id) => request('POST', `/api/files/${id}/ocr`)
 
 export const fileUrl = (id) => `/api/files/${id}/content`
 

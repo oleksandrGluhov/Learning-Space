@@ -218,6 +218,17 @@ body {
   font-size: 13px;
 }
 
+/* Значок стану розпізнавання у рядку файлу */
+.ocr-badge {
+  flex: none;
+  margin-left: 4px;
+  margin-right: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
 /* Кнопки «+ Новий предмет» / «+ Додати файл» */
 .menu-add {
   display: block;

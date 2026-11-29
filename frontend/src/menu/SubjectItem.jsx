@@ -136,6 +136,7 @@ export default function SubjectItem({
                 await api.removeFile(file.id)
                 clearMode()
               }}
+              onOcr={() => api.startOcr(file.id)}
             />
           ))}
           <AddFile

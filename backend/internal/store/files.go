@@ -121,3 +121,17 @@ func mapFileErr(err error) error {
 	}
 	return err
 }
+
+// SubjectFileIDs віддає id файлів предмета (порожній зріз, не nil, якщо файлів або предмета немає).
+// Потрібне, щоб зупинити розпізнавання файлів предмета перед видаленням його папки.
+func (s *Store) SubjectFileIDs(ctx context.Context, subjectID int64) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM files WHERE subject_id = $1 ORDER BY id`, subjectID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ids, err
+}

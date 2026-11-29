@@ -191,6 +191,11 @@ func (h *Handler) deleteFile(c *gin.Context) {
 		failStore(c, err)
 		return
 	}
+	// Рядок уже видалено (разом із розпізнаним шаром, каскадом). Зупиняємо розпізнавання, якщо воно йде,
+	// і лише тоді прибираємо PDF: на Windows файл, відкритий pdftoppm, не видалити.
+	if h.ocr != nil {
+		h.ocr.Cancel(f.ID)
+	}
 	if err := os.Remove(h.filePath(f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("не вдалося видалити %s: %v", h.filePath(f), err)
 	}

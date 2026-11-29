@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
+	"time"
 
 	"learnin-space/internal/store"
 )
@@ -25,6 +27,9 @@ const queueSize = 64
 // MsgInterrupted — повідомлення для файлів, розпізнавання яких обірвав перезапуск сервера.
 const MsgInterrupted = "розпізнавання перервано перезапуском сервера"
 
+// cancelWait — скільки Cancel чекає, поки скасоване завдання справді зупиниться.
+const cancelWait = 5 * time.Second
+
 // Узагальнені повідомлення для користувача. Сирі помилки движка йдуть лише в лог:
 // вони можуть містити шляхи на диску.
 const (
@@ -41,15 +46,47 @@ type Job struct {
 	PageCount int
 }
 
+// runningJob — завдання, яке виконується зараз: його можна скасувати і дочекатись зупинки.
+type runningJob struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 // Worker розпізнає по одному файлу за раз; решта завдань чекають у черзі в пам'яті.
 type Worker struct {
 	engine Engine
 	store  *store.Store
 	queue  chan Job
+
+	mu      sync.Mutex
+	running map[int64]runningJob // за id файлу
 }
 
 func NewWorker(engine Engine, s *store.Store) *Worker {
-	return &Worker{engine: engine, store: s, queue: make(chan Job, queueSize)}
+	return &Worker{
+		engine:  engine,
+		store:   s,
+		queue:   make(chan Job, queueSize),
+		running: make(map[int64]runningJob),
+	}
+}
+
+// Cancel скасовує розпізнавання файлу, яке йде зараз, і чекає (до cancelWait), поки воно зупиниться.
+// Чекаємо тому, що на Windows PDF, відкритий дочірнім pdftoppm, не можна видалити: викликач
+// видаляє файл з диска одразу після Cancel. Для файлу, який не розпізнається, нічого не робить.
+func (w *Worker) Cancel(fileID int64) {
+	w.mu.Lock()
+	job, ok := w.running[fileID]
+	w.mu.Unlock()
+	if !ok {
+		return
+	}
+	job.cancel()
+	select {
+	case <-job.done:
+	case <-time.After(cancelWait):
+		log.Printf("розпізнавання файлу %d не зупинилось за %s", fileID, cancelWait)
+	}
 }
 
 // Run обробляє чергу, доки ctx не скасовано.
@@ -82,8 +119,34 @@ func (w *Worker) Inspect(ctx context.Context, pdfPath string) (Info, error) {
 // process розпізнає всі сторінки файлу. Кожна сторінка зберігається одразу після розпізнавання,
 // тож повтор після помилки не губить зроблене; done ставиться, лише коли є всі сторінки.
 func (w *Worker) process(ctx context.Context, job Job) {
+	// Спершу реєструємось, потім дивимось у базу: так видалення, що впало між перевіркою і реєстрацією,
+	// не лишиться непоміченим для Cancel.
 	jobCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	stopped := make(chan struct{})
+	w.mu.Lock()
+	w.running[job.FileID] = runningJob{cancel: cancel, done: stopped}
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		delete(w.running, job.FileID)
+		w.mu.Unlock()
+		close(stopped)
+		cancel()
+	}()
+
+	// Файл (або його предмет) могли видалити, поки завдання стояло в черзі: движок тоді не чіпаємо.
+	f, err := w.store.GetFile(jobCtx, job.FileID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) || jobCtx.Err() != nil {
+			return
+		}
+		log.Printf("розпізнавання файлу %d, пошук: %v", job.FileID, err)
+		w.fail(ctx, job.FileID, msgSaveFailed)
+		return
+	}
+	if f.OCRStatus == nil || *f.OCRStatus != store.OCRRunning {
+		return
+	}
 
 	if _, err := os.Stat(job.Path); err != nil {
 		log.Printf("розпізнавання файлу %d: %v", job.FileID, err)

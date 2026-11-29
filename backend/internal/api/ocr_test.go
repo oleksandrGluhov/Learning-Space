@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,18 +31,21 @@ type fakeEngine struct {
 	failPages  map[int]int   // скільки разів ще падати на сторінці
 	gate       chan struct{} // не nil: RecognizePage чекає, доки його закриють
 	started    chan int      // не nil: номер сторінки надсилається (без блокування) при вході в RecognizePage
+	cancelled  chan int      // не nil: номер сторінки надсилається, коли RecognizePage перервано скасуванням
 
 	mu    sync.Mutex
 	calls []int
+	paths []string
 }
 
 func (f *fakeEngine) Inspect(_ context.Context, _ string) (ocr.Info, error) {
 	return f.info, f.inspectErr
 }
 
-func (f *fakeEngine) RecognizePage(ctx context.Context, _ string, page int) ([]store.OCRWord, error) {
+func (f *fakeEngine) RecognizePage(ctx context.Context, pdfPath string, page int) ([]store.OCRWord, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, page)
+	f.paths = append(f.paths, pdfPath)
 	f.mu.Unlock()
 
 	if f.started != nil {
@@ -53,6 +59,12 @@ func (f *fakeEngine) RecognizePage(ctx context.Context, _ string, page int) ([]s
 		select {
 		case <-f.gate:
 		case <-ctx.Done():
+			if f.cancelled != nil {
+				select {
+				case f.cancelled <- page:
+				default:
+				}
+			}
 			return nil, ctx.Err()
 		}
 	}
@@ -72,6 +84,13 @@ func (f *fakeEngine) pageCalls() []int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]int(nil), f.calls...)
+}
+
+// pathCalls — копія шляхів до PDF, з якими движок розпізнавав сторінки.
+func (f *fakeEngine) pathCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
 }
 
 // startOCRWorker запускає воркер у фоні; зупинка дочекається виходу Run (не довше 5 с).
@@ -451,5 +470,219 @@ func TestOCRRetrySkipsSavedPages(t *testing.T) {
 	saved, err := st.OCRPageNumbers(context.Background(), f.ID)
 	if err != nil || len(saved) != 3 {
 		t.Errorf("OCRPageNumbers: %v, %v", saved, err)
+	}
+}
+
+// waitCancelled чекає, доки движок побачить скасування (до 2 с).
+func waitCancelled(t *testing.T, cancelled <-chan int) {
+	t.Helper()
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("розпізнавання не скасовано за 2 с")
+	}
+}
+
+// uploadInto завантажує PDF у наявний предмет.
+func uploadInto(t *testing.T, r http.Handler, subjectID int64) store.File {
+	t.Helper()
+	w := doUpload(r, subjectID, "скан.pdf", samplePDF)
+	wantStatus(t, w, http.StatusCreated)
+	return decode[store.File](t, w)
+}
+
+func createSubject(t *testing.T, r http.Handler, name string) store.Subject {
+	t.Helper()
+	w := doJSON(r, "POST", "/api/subjects", map[string]any{"name": name})
+	wantStatus(t, w, http.StatusCreated)
+	return decode[store.Subject](t, w)
+}
+
+func subjectPath(id int64) string { return "/api/subjects/" + strconv.FormatInt(id, 10) }
+
+func filePathAPI(id int64) string { return "/api/files/" + strconv.FormatInt(id, 10) }
+
+// pdfsIn рахує .pdf у папці (немає папки — нуль).
+func pdfsIn(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	n := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".pdf") {
+			n++
+		}
+	}
+	return n
+}
+
+// D-13: видалення файлу під час розпізнавання зупиняє його, прибирає шар і PDF; воркер живий.
+func TestOCRDeleteCancelsRunning(t *testing.T) {
+	gate := make(chan struct{})
+	fake := &fakeEngine{
+		info:      ocr.Info{HasText: false, PageCount: 2},
+		gate:      gate,
+		started:   make(chan int, 4),
+		cancelled: make(chan int, 4),
+	}
+	r, st, uploads := setupOCR(t, fake)
+
+	sub := createSubject(t, r, "Скани")
+	f := uploadInto(t, r, sub.ID)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitStarted(t, fake.started)
+
+	wantStatus(t, doJSON(r, "DELETE", filePathAPI(f.ID), nil), http.StatusNoContent)
+	waitCancelled(t, fake.cancelled)
+
+	pages, err := st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 0 {
+		t.Errorf("шар має зникнути: %+v, %v", pages, err)
+	}
+	if n := pdfsIn(t, filepath.Join(uploads, strconv.FormatInt(sub.ID, 10))); n != 0 {
+		t.Errorf("у папці предмета лишилось PDF: %d", n)
+	}
+
+	close(gate)
+	f2 := uploadInto(t, r, sub.ID)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f2.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, f2.ID, store.OCRDone)
+}
+
+// D-13: завдання видаленого файлу, що стояло в черзі, пропускається без виклику движка.
+func TestOCRDeleteSkipsQueued(t *testing.T) {
+	gate := make(chan struct{})
+	fake := &fakeEngine{
+		info:    ocr.Info{HasText: false, PageCount: 1},
+		gate:    gate,
+		started: make(chan int, 4),
+	}
+	r, st, uploads := setupOCR(t, fake)
+
+	sub := createSubject(t, r, "Скани")
+	a := uploadInto(t, r, sub.ID)
+	b := uploadInto(t, r, sub.ID)
+	fileA, err := st.GetFile(context.Background(), a.ID)
+	if err != nil {
+		t.Fatalf("GetFile: %v", err)
+	}
+	pathA := filepath.Join(uploads, strconv.FormatInt(sub.ID, 10), fileA.StoredName)
+
+	wantStatus(t, doJSON(r, "POST", ocrPath(a.ID), nil), http.StatusAccepted)
+	waitStarted(t, fake.started)
+	wantStatus(t, doJSON(r, "POST", ocrPath(b.ID), nil), http.StatusAccepted)
+	wantStatus(t, doJSON(r, "DELETE", filePathAPI(b.ID), nil), http.StatusNoContent)
+
+	close(gate)
+	waitOCRStatus(t, r, a.ID, store.OCRDone)
+
+	// Завдання B стоїть у черзі після A: щоб воно точно встигло пройти воркером, ставимо за ним ще один файл.
+	c := uploadInto(t, r, sub.ID)
+	wantStatus(t, doJSON(r, "POST", ocrPath(c.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, c.ID, store.OCRDone)
+
+	fileC, err := st.GetFile(context.Background(), c.ID)
+	if err != nil {
+		t.Fatalf("GetFile: %v", err)
+	}
+	pathC := filepath.Join(uploads, strconv.FormatInt(sub.ID, 10), fileC.StoredName)
+	for _, p := range fake.pathCalls() {
+		if p != pathA && p != pathC {
+			t.Errorf("движок отримав шлях видаленого файлу: %s", p)
+		}
+	}
+	if got := len(fake.pathCalls()); got != 2 {
+		t.Errorf("очікували 2 виклики (файли A і C), є %d: %v", got, fake.pathCalls())
+	}
+}
+
+// STOR-02: розпізнаний шар зникає разом із файлом і з предметом.
+func TestOCRDeleteCascadesPages(t *testing.T) {
+	fake := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 2}}
+	r, st, _ := setupOCR(t, fake)
+
+	sub := createSubject(t, r, "Скани")
+	first := uploadInto(t, r, sub.ID)
+	second := uploadInto(t, r, sub.ID)
+	for _, f := range []store.File{first, second} {
+		wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+		waitOCRStatus(t, r, f.ID, store.OCRDone)
+	}
+
+	wantStatus(t, doJSON(r, "DELETE", filePathAPI(first.ID), nil), http.StatusNoContent)
+	pages, err := st.ListOCRPages(context.Background(), first.ID)
+	if err != nil || len(pages) != 0 {
+		t.Errorf("шар першого файлу має зникнути: %+v, %v", pages, err)
+	}
+	if pages, _ := st.ListOCRPages(context.Background(), second.ID); len(pages) != 2 {
+		t.Errorf("шар другого файлу має лишитись: %+v", pages)
+	}
+
+	wantStatus(t, doJSON(r, "DELETE", subjectPath(sub.ID), nil), http.StatusNoContent)
+	pages, err = st.ListOCRPages(context.Background(), second.ID)
+	if err != nil || len(pages) != 0 {
+		t.Errorf("шар другого файлу має зникнути з предметом: %+v, %v", pages, err)
+	}
+}
+
+// D-13, STOR-02: видалення предмета під час розпізнавання його файлу зупиняє розпізнавання і прибирає папку.
+func TestOCRDeleteSubjectCancels(t *testing.T) {
+	gate := make(chan struct{})
+	fake := &fakeEngine{
+		info:      ocr.Info{HasText: false, PageCount: 2},
+		gate:      gate,
+		started:   make(chan int, 4),
+		cancelled: make(chan int, 4),
+	}
+	r, st, uploads := setupOCR(t, fake)
+
+	sub := createSubject(t, r, "Скани")
+	f := uploadInto(t, r, sub.ID)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitStarted(t, fake.started)
+
+	wantStatus(t, doJSON(r, "DELETE", subjectPath(sub.ID), nil), http.StatusNoContent)
+	waitCancelled(t, fake.cancelled)
+
+	pages, err := st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 0 {
+		t.Errorf("шар має зникнути: %+v, %v", pages, err)
+	}
+	if _, err := os.Stat(filepath.Join(uploads, strconv.FormatInt(sub.ID, 10))); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("папка предмета має зникнути: %v", err)
+	}
+
+	close(gate)
+	other := createSubject(t, r, "Інший")
+	f2 := uploadInto(t, r, other.ID)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f2.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, f2.ID, store.OCRDone)
+}
+
+// Другий запуск, поки файл розпізнається, відхиляється і не ставить дубль у чергу.
+func TestOCRStartWhileRunning(t *testing.T) {
+	gate := make(chan struct{})
+	fake := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 2}, gate: gate, started: make(chan int, 4)}
+	r, _, _ := setupOCR(t, fake)
+
+	f := uploadScan(t, r)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitStarted(t, fake.started)
+
+	w := doJSON(r, "POST", ocrPath(f.ID), nil)
+	wantStatus(t, w, http.StatusConflict)
+	if got := decode[map[string]string](t, w)["error"]; got != "файл уже розпізнається" {
+		t.Errorf("error %q", got)
+	}
+
+	close(gate)
+	waitOCRStatus(t, r, f.ID, store.OCRDone)
+	if got := fake.pageCalls(); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Errorf("кожна сторінка рівно один раз, є %v", got)
 	}
 }

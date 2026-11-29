@@ -89,12 +89,29 @@ func (h *Handler) deleteSubject(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// Id файлів беремо до видалення: після каскаду їх уже не дізнатись.
+	var fileIDs []int64
+	if h.ocr != nil {
+		var err error
+		fileIDs, err = h.store.SubjectFileIDs(c.Request.Context(), id)
+		if err != nil {
+			failStore(c, err)
+			return
+		}
+	}
 	if err := h.store.DeleteSubject(c.Request.Context(), id); err != nil {
 		failStore(c, err)
 		return
 	}
 
-	// Рядки в БД уже видалені (файли — каскадом). Тепер прибираємо папку на диску.
+	// Рядки в БД уже видалені (файли і розпізнаний шар — каскадом). Зупиняємо розпізнавання файлів предмета,
+	// щоб дочірні процеси відпустили PDF, і лише тоді прибираємо папку на диску.
+	// Воркер робить одне завдання за раз, тож чекає щонайбільше один із цих викликів.
+	if h.ocr != nil {
+		for _, fileID := range fileIDs {
+			h.ocr.Cancel(fileID)
+		}
+	}
 	dir := filepath.Join(h.cfg.UploadDir, strconv.FormatInt(id, 10))
 	if err := os.RemoveAll(dir); err != nil {
 		log.Printf("не вдалося видалити %s: %v", dir, err)

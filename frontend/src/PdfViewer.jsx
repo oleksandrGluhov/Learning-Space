@@ -2,11 +2,16 @@ import {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import { getDocument, GlobalWorkerOptions, TextLayer } from 'pdfjs-dist'
 import 'pdfjs-dist/web/pdf_viewer.css'
+import { markColor } from './highlightColors.js'
+import { anchorOf, findHighlightAt, readSelection, toPageRects } from './pdfSelection.js'
+import SelectionToolbar from './SelectionToolbar.jsx'
+import useHighlights from './useHighlights.js'
 
 GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -98,9 +103,13 @@ const PdfPageView = memo(function PdfPageView({ pdf, pageNumber, width }) {
  * Віртуалізація: canvas є лише у сторінок у зоні видимості ± 1 екран.
  *
  * `file` — URL PDF. Завантажуємо його як Blob і віддаємо pdf.js як дані.
+ * `fileId` — id файлу, до якого прив'язані виділення. `onAddContext(text)` — «Додати контекст».
  */
-export default function PdfViewer({ file }) {
+export default function PdfViewer({ file, fileId, onAddContext }) {
   const scrollRef = useRef(null)
+  const { highlights, error: highlightsError, add: addHighlight, remove: removeHighlight } = useHighlights(fileId)
+  // Панель над виділенням: { kind: 'select' | 'highlight', anchor, id? } або null
+  const [toolbar, setToolbar] = useState(null)
   const liveRef = useRef(1)
   const commitTimerRef = useRef(null)
   const anchorRef = useRef(null) // точка під курсором, яку тримаємо на місці при зумі
@@ -174,6 +183,7 @@ export default function PdfViewer({ file }) {
       if (!e.ctrlKey) return
       e.preventDefault()
 
+      setToolbar(null)
       const delta = clamp(e.deltaY, -25, 25)
       const next = clamp(liveRef.current * Math.exp(-delta * 0.01), MIN_SCALE, MAX_SCALE)
       if (next === liveRef.current) return
@@ -238,38 +248,122 @@ export default function PdfViewer({ file }) {
     return () => io.disconnect()
   }, [ready])
 
+  // Виділення знімається (клік повз текст, Esc) — панель вибору кольору більше не потрібна
+  useEffect(() => {
+    if (toolbar?.kind !== 'select') return
+    const onChange = () => {
+      if (window.getSelection()?.isCollapsed) setToolbar(null)
+    }
+    document.addEventListener('selectionchange', onChange)
+    return () => document.removeEventListener('selectionchange', onChange)
+  }, [toolbar?.kind])
+
+  // Після mouseup браузер ще оновлює виділення — читаємо його на наступному тіку.
+  const onMouseUp = (e) => {
+    const { clientX, clientY } = e
+    setTimeout(() => {
+      const el = scrollRef.current
+      if (!el) return
+      const sel = readSelection(el)
+      if (sel) {
+        setToolbar({ kind: 'select', anchor: anchorOf(sel.rects) })
+        return
+      }
+      const hit = findHighlightAt(el, highlights, clientX, clientY)
+      setToolbar(hit ? { kind: 'highlight', id: hit.id, anchor: hit.anchor } : null)
+    }, 0)
+  }
+
+  const applyColor = (color) => {
+    const sel = readSelection(scrollRef.current)
+    if (!sel) return
+    const pages = toPageRects(scrollRef.current, sel.rects)
+    window.getSelection().removeAllRanges()
+    setToolbar(null)
+    if (pages.length > 0) addHighlight(color, pages)
+  }
+
+  const addContext = () => {
+    const sel = readSelection(scrollRef.current)
+    if (!sel) return
+    window.getSelection().removeAllRanges()
+    setToolbar(null)
+    onAddContext(sel.text)
+  }
+
+  const removeCurrent = () => {
+    if (toolbar?.kind === 'highlight') removeHighlight(toolbar.id)
+    setToolbar(null)
+  }
+
+  const highlightsByPage = useMemo(() => {
+    const map = new Map()
+    for (const h of highlights) map.set(h.page, [...(map.get(h.page) ?? []), h])
+    return map
+  }, [highlights])
+
   const liveWidth = fitWidth * liveScale
   const renderWidth = fitWidth * renderScale
 
   return (
-    <div className="pdf-scroll" ref={scrollRef}>
-      <div className="pdf-pages">
-        {loadError && <p className="pdf-status">Не вдалося завантажити PDF</p>}
-        {!pdf && !loadError && <p className="pdf-status">Завантаження…</p>}
-        {ready &&
-          ratios.map((ratio, i) => (
-            <div
-              key={i}
-              className="pdf-page-box"
-              data-index={i}
-              style={{ width: liveWidth, height: liveWidth * ratio }}
-            >
-              {visible.has(i) && (
-                <div
-                  className="pdf-page-inner"
-                  style={{
-                    width: renderWidth,
-                    height: renderWidth * ratio,
-                    // між "миттєвим" і відмальованим зумом розтягуємо готовий кадр
-                    transform: `scale(${liveScale / renderScale})`,
-                  }}
-                >
-                  <PdfPageView pdf={pdf} pageNumber={i + 1} width={renderWidth} />
+    <>
+      {highlightsError && <p className="menu-banner">{highlightsError}</p>}
+      <div className="pdf-scroll" ref={scrollRef} onMouseUp={onMouseUp} onScroll={() => setToolbar(null)}>
+        <div className="pdf-pages">
+          {loadError && <p className="pdf-status">Не вдалося завантажити PDF</p>}
+          {!pdf && !loadError && <p className="pdf-status">Завантаження…</p>}
+          {ready &&
+            ratios.map((ratio, i) => (
+              <div
+                key={i}
+                className="pdf-page-box"
+                data-index={i}
+                style={{ width: liveWidth, height: liveWidth * ratio }}
+              >
+                {visible.has(i) && (
+                  <div
+                    className="pdf-page-inner"
+                    style={{
+                      width: renderWidth,
+                      height: renderWidth * ratio,
+                      // між "миттєвим" і відмальованим зумом розтягуємо готовий кадр
+                      transform: `scale(${liveScale / renderScale})`,
+                    }}
+                  >
+                    <PdfPageView pdf={pdf} pageNumber={i + 1} width={renderWidth} />
+                  </div>
+                )}
+                {/* Виділення в частках сторінки, тож вони масштабуються разом із нею */}
+                <div className="pdf-hl-layer">
+                  {highlightsByPage.get(i + 1)?.flatMap((h) =>
+                    h.rects.map((r, k) => (
+                      <div
+                        key={`${h.id}-${k}`}
+                        className="pdf-hl"
+                        style={{
+                          left: `${r.x * 100}%`,
+                          top: `${r.y * 100}%`,
+                          width: `${r.w * 100}%`,
+                          height: `${r.h * 100}%`,
+                          background: markColor(h.color),
+                        }}
+                      />
+                    )),
+                  )}
                 </div>
-              )}
-            </div>
-          ))}
+              </div>
+            ))}
+        </div>
       </div>
-    </div>
+      {toolbar && (
+        <SelectionToolbar
+          kind={toolbar.kind}
+          anchor={toolbar.anchor}
+          onColor={applyColor}
+          onAddContext={addContext}
+          onRemove={removeCurrent}
+        />
+      )}
+    </>
   )
 }

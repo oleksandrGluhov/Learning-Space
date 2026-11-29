@@ -518,3 +518,133 @@ body {
 .chat__send {
   align-self: flex-end;
 }
+
+/* ---------- Виділення тексту в PDF ---------- */
+
+/* Шар підсвічувань поверх сторінки. Кліки пропускає: текст під ним лишається виділюваним. */
+.pdf-hl-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pdf-hl {
+  position: absolute;
+  mix-blend-mode: multiply;
+}
+
+/* Плаваюча панель над виділенням: кольори + «Додати контекст» */
+.sel-toolbar {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #cfd4de;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  white-space: nowrap;
+}
+
+.sel-toolbar__dot {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.sel-toolbar__dot:hover {
+  transform: scale(1.12);
+}
+
+.sel-toolbar__divider {
+  align-self: stretch;
+  width: 1px;
+  margin: 0 4px;
+  background: #cfd4de;
+}
+
+.sel-toolbar__action {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.sel-toolbar__action:hover {
+  background: #f4f5f8;
+}
+
+/* ---------- Фрагменти документа в чаті (квадратні картки) ---------- */
+
+.ctx-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat__msg .ctx-cards {
+  margin-bottom: 6px;
+}
+
+.ctx-card {
+  position: relative;
+  flex: none;
+  width: 84px;
+  height: 84px;
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid #cfd4de;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.ctx-card__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ctx-card__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #1f2430;
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.ctx-card:hover .ctx-card__remove,
+.ctx-card__remove:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .ctx-card__remove {
+    opacity: 1;
+  }
+}

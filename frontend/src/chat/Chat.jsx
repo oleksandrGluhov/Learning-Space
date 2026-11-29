@@ -1,8 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import useChat from './useChat.js'
 
-// Чат із моделлю. Ні від файлів, ні від предметів не залежить.
-export default function Chat() {
+// Квадратна картка з виділеним фрагментом документа (як вкладення в Claude).
+function ContextCard({ text, onRemove }) {
+  return (
+    <div className="ctx-card" title={text}>
+      <span className="ctx-card__text">{text}</span>
+      {onRemove && (
+        <button type="button" className="ctx-card__remove" onClick={onRemove} aria-label="Прибрати фрагмент">
+          ×
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Чат із моделлю. Від файлів і предметів не залежить; фрагменти документа приходять пропсами.
+export default function Chat({ contexts, onRemoveContext, onClearContexts }) {
   const { messages, pending, error, ask, clear } = useChat()
   const [draft, setDraft] = useState('')
   const listRef = useRef(null)
@@ -17,7 +31,11 @@ export default function Chat() {
     const question = draft.trim()
     if (!question || pending) return
     setDraft('')
-    ask(question)
+    ask(
+      question,
+      contexts.map((c) => c.text),
+    )
+    onClearContexts()
   }
 
   const onKeyDown = (e) => {
@@ -43,6 +61,13 @@ export default function Chat() {
         {messages.length === 0 && !pending && !error && <p className="chat__hint">Постав питання.</p>}
         {messages.map((m, i) => (
           <div key={i} className={`chat__msg chat__msg--${m.role}`}>
+            {m.contexts?.length > 0 && (
+              <div className="ctx-cards">
+                {m.contexts.map((text, k) => (
+                  <ContextCard key={k} text={text} />
+                ))}
+              </div>
+            )}
             {m.text}
           </div>
         ))}
@@ -57,6 +82,13 @@ export default function Chat() {
           submit()
         }}
       >
+        {contexts.length > 0 && (
+          <div className="ctx-cards">
+            {contexts.map((c) => (
+              <ContextCard key={c.id} text={c.text} onRemove={() => onRemoveContext(c.id)} />
+            ))}
+          </div>
+        )}
         <textarea
           className="chat__input"
           rows={2}

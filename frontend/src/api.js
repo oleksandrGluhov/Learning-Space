@@ -47,5 +47,13 @@ export const deleteFile = (id) => request('DELETE', `/api/files/${id}`)
 
 export const fileUrl = (id) => `/api/files/${id}/content`
 
+// Виділення в PDF. rects — частки (0..1) ширини і висоти сторінки; page — номер сторінки з 1.
+export const getHighlights = (fileId, signal) => request('GET', `/api/files/${fileId}/highlights`, undefined, signal)
+export const createHighlight = (fileId, { page, color, rects }) =>
+  request('POST', `/api/files/${fileId}/highlights`, { page, color, rects })
+export const deleteHighlight = (id) => request('DELETE', `/api/highlights/${id}`)
+
 // Чат: відповідь приходить повністю (без стрімінгу), тож запит може тривати кілька секунд.
-export const askChat = (question, history, signal) => request('POST', '/api/chat', { question, history }, signal)
+// contexts — виділені фрагменти документа, які додаються до питання.
+export const askChat = (question, contexts, history, signal) =>
+  request('POST', '/api/chat', { question, contexts, history }, signal)

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fileUrl } from './api.js'
 import Chat from './chat/Chat.jsx'
+import { MAX_CONTEXTS } from './chat/useChat.js'
 import SubjectMenu from './menu/SubjectMenu.jsx'
 import PdfViewer from './PdfViewer.jsx'
 import usePersistedState from './usePersistedState.js'
@@ -11,6 +12,15 @@ export default function App() {
   const subjectsApi = useSubjects()
   const { subjects } = subjectsApi
   const [selectedFileId, setSelectedFileId] = usePersistedState('learnin.selectedFileId', null)
+  // Фрагменти документа, додані кнопкою «Додати контекст»; йдуть із наступним питанням у чат
+  const [contexts, setContexts] = useState([])
+
+  const addContext = (text) =>
+    setContexts((prev) =>
+      prev.length >= MAX_CONTEXTS || prev.some((c) => c.text === text)
+        ? prev
+        : [...prev, { id: `${Date.now()}-${Math.random()}`, text }],
+    )
 
   useEffect(() => {
     fetch('/api/health')
@@ -41,7 +51,12 @@ export default function App() {
           <>
             <p className="file-title">{selectedFile.name}</p>
             {/* key скидає зум і стан в’ювера при зміні файлу */}
-            <PdfViewer key={selectedFile.id} file={fileUrl(selectedFile.id)} />
+            <PdfViewer
+              key={selectedFile.id}
+              file={fileUrl(selectedFile.id)}
+              fileId={selectedFile.id}
+              onAddContext={addContext}
+            />
           </>
         ) : (
           <p className="pdf-status">Оберіть файл у меню</p>
@@ -49,7 +64,11 @@ export default function App() {
       </main>
 
       <aside className="column column--right">
-        <Chat />
+        <Chat
+          contexts={contexts}
+          onRemoveContext={(id) => setContexts((prev) => prev.filter((c) => c.id !== id))}
+          onClearContexts={() => setContexts([])}
+        />
         <p className="backend-status">Статус бекенду: {status}</p>
       </aside>
     </div>

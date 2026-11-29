@@ -19,18 +19,30 @@ const (
 	maxQuestionRunes = 2000
 	maxHistoryItems  = 20
 	maxHistoryRunes  = 8000
+
+	maxContexts     = 5
+	maxContextRunes = 1000
 )
 
 const systemPrompt = `Ти — помічник для навчання. Відповідай українською, чітко й по суті.
-Пиши звичайним текстом без markdown-розмітки: без зірочок, решіток і таблиць; списки роби рядками з тире або цифрами.`
+Пиши звичайним текстом без markdown-розмітки: без зірочок, решіток і таблиць; списки роби рядками з тире або цифрами.
+
+Довжина відповіді залежить від запиту:
+- Проста дія (переклад, виправлення помилок, скорочення, переформулювання, відповідь «так/ні», коротке визначення): дай лише результат. Без вступу, без пояснень, без варіантів, без приміток і без пропозицій на кшталт «якщо хочеш, можу…».
+- Запит на пояснення («поясни», «чому», «як працює», «розбери», «перекажи контекст»): поясни простими словами в 3-6 реченнях суцільним текстом. Без заголовків, без нумерованих розділів, без підсумку, який повторює сказане. Довжина пояснення має бути співмірна з розміром фрагмента: на одне речення відповідай двома-трьома, на абзац не більше короткого абзацу.
+- Докладну структуровану відповідь (з розділами, прикладами, кроками) давай, лише коли користувач просить «докладно», «детально», «розбери по пунктах» або тема справді складна й велика.
+- Якщо не зрозуміло, який тип запиту, відповідай коротко.
+Ніколи не додавай пояснень і прикладів, про які не просили. Пояснюй лише те, що є у фрагменті; власні припущення познач словами «ймовірно» або «зазвичай».`
 
 type chatMessage struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
+	Role     string   `json:"role"`
+	Text     string   `json:"text"`
+	Contexts []string `json:"contexts"` // фрагменти документа, додані до репліки користувача
 }
 
 type chatRequest struct {
 	Question string        `json:"question"`
+	Contexts []string      `json:"contexts"`
 	History  []chatMessage `json:"history"`
 }
 
@@ -54,12 +66,32 @@ func (h *Handler) chat(c *gin.Context) {
 	answer, ok := h.generate(c, ai.Request{
 		System:  systemPrompt,
 		History: cleanHistory(req.History),
-		Prompt:  question,
+		Prompt:  withContexts(question, req.Contexts),
 	})
 	if !ok {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"answer": answer})
+}
+
+// withContexts додає до питання виділені користувачем фрагменти документа.
+// Фрагментів не більше maxContexts, кожен обрізається до maxContextRunes.
+func withContexts(question string, contexts []string) string {
+	var parts []string
+	for _, ctx := range contexts {
+		ctx = strings.TrimSpace(ctx)
+		if ctx == "" {
+			continue
+		}
+		parts = append(parts, "«"+truncateRunes(ctx, maxContextRunes)+"»")
+		if len(parts) == maxContexts {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return question
+	}
+	return "Фрагменти з документа:\n" + strings.Join(parts, "\n") + "\n\nПитання: " + question
 }
 
 // generate викликає модель. Якщо вона повернула помилку, віддаємо її як є.
@@ -84,6 +116,9 @@ func cleanHistory(in []chatMessage) []ai.Message {
 		text := strings.TrimSpace(m.Text)
 		if text == "" || (m.Role != ai.RoleUser && m.Role != ai.RoleModel) {
 			continue
+		}
+		if m.Role == ai.RoleUser {
+			text = withContexts(text, m.Contexts)
 		}
 		out = append(out, ai.Message{Role: m.Role, Text: truncateRunes(text, maxHistoryRunes)})
 	}

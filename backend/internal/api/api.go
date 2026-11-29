@@ -42,6 +42,10 @@ func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client) *gin.Engin
 		api.PATCH("/files/:id", h.renameFile)
 		api.DELETE("/files/:id", h.deleteFile)
 		api.GET("/files/:id/content", h.fileContent)
+		api.GET("/files/:id/highlights", h.listHighlights)
+		api.POST("/files/:id/highlights", h.createHighlight)
+
+		api.DELETE("/highlights/:id", h.deleteHighlight)
 
 		api.POST("/chat", h.chat)
 	}

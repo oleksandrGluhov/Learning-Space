@@ -51,7 +51,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           api.NewRouter(store.New(pool), cfg, aiClient),
+		Handler:           api.NewRouter(store.New(pool), cfg, aiClient, nil),
 		ReadHeaderTimeout: 10 * time.Second, // без Read/WriteTimeout: великі PDF вантажаться довго
 	}
 

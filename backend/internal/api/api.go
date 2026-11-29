@@ -24,9 +24,11 @@ type Handler struct {
 	ocr   *ocr.Worker // nil вимикає розпізнавання
 }
 
-// NewRouter збирає всі маршрути. aiClient може бути nil — тоді ендпоінти ШІ відповідають 503.
-func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client) *gin.Engine {
-	h := &Handler{store: s, cfg: cfg, ai: aiClient}
+// NewRouter збирає всі маршрути. aiClient і ocrWorker можуть бути nil: без aiClient ендпоінти ШІ
+// відповідають 503; без ocrWorker завантажені файли не перевіряються на текст,
+// а POST /api/files/:id/ocr відповідає 503.
+func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client, ocrWorker *ocr.Worker) *gin.Engine {
+	h := &Handler{store: s, cfg: cfg, ai: aiClient, ocr: ocrWorker}
 	return h.routes()
 }
 

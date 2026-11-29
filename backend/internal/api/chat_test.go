@@ -32,7 +32,7 @@ func (f *fakeAI) Generate(_ context.Context, req ai.Request) (string, error) {
 // chatRouter — роутер без бази: чату вона не потрібна, тож ці тести працюють і без Postgres.
 func chatRouter(client ai.Client) http.Handler {
 	gin.SetMode(gin.TestMode)
-	return NewRouter(nil, config.Config{}, client)
+	return NewRouter(nil, config.Config{}, client, nil)
 }
 
 func TestChat(t *testing.T) {

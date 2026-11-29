@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,25 +15,38 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
 
 	"learnin-space/internal/config"
 	"learnin-space/internal/db"
 	"learnin-space/internal/store"
 )
 
-// Тести ходять у справжній Postgres. Задай TEST_DATABASE_URL на ОКРЕМУ базу
-// (напр. learnin_test): перед кожним тестом її таблиці очищаються.
-// Без цієї змінної тести пропускаються.
-func setup(t *testing.T) (*gin.Engine, string) {
+// testStore готує базу для тестів: міграції, підключення, очищення таблиць.
+// TEST_DATABASE_URL береться із середовища або з .env у корені репозиторію (вже задані змінні мають пріоритет).
+// Таблиці очищаються, тож база має закінчуватись на _test; без змінної тест пропускається.
+func testStore(t *testing.T) *store.Store {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
+	// Load зупиняється на першому відсутньому файлі, тому шляхи завантажуємо окремо.
+	_ = godotenv.Load("../../.env")
+	_ = godotenv.Load("../../../.env")
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL != "" {
+		u, err := url.Parse(dbURL)
+		if err != nil {
+			t.Fatalf("TEST_DATABASE_URL не розбирається: %v", err)
+		}
+		if !strings.HasSuffix(u.Path, "_test") {
+			t.Fatalf("TEST_DATABASE_URL має вказувати на базу з суфіксом _test, а не %q", strings.TrimPrefix(u.Path, "/"))
+		}
+	}
+	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL не задано")
 	}
-	if err := db.Migrate(url); err != nil {
+	if err := db.Migrate(dbURL); err != nil {
 		t.Fatalf("міграції: %v", err)
 	}
-	pool, err := db.Open(context.Background(), url)
+	pool, err := db.Open(context.Background(), dbURL)
 	if err != nil {
 		t.Fatalf("db: %v", err)
 	}
@@ -40,11 +54,20 @@ func setup(t *testing.T) (*gin.Engine, string) {
 	if _, err := pool.Exec(context.Background(), `TRUNCATE subjects, files RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
+	return store.New(pool)
+}
+
+// Тести ходять у справжній Postgres. TEST_DATABASE_URL береться із середовища або з .env
+// у корені репозиторію і має вказувати на ОКРЕМУ базу з назвою на _test (напр. learnin_test):
+// перед кожним тестом її таблиці очищаються. Без цієї змінної тести пропускаються.
+func setup(t *testing.T) (*gin.Engine, string) {
+	t.Helper()
+	st := testStore(t)
 
 	gin.SetMode(gin.TestMode)
 	uploads := t.TempDir()
 	cfg := config.Config{UploadDir: uploads, MaxUploadBytes: 1 << 20}
-	return NewRouter(store.New(pool), cfg, nil), uploads
+	return NewRouter(st, cfg, nil, nil), uploads
 }
 
 func doJSON(r http.Handler, method, path string, body any) *httptest.ResponseRecorder {

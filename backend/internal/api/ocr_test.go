@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
-	"os"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,48 +12,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
 
 	"learnin-space/internal/config"
-	"learnin-space/internal/db"
 	"learnin-space/internal/ocr"
 	"learnin-space/internal/store"
 )
-
-// testStore готує базу для тестів: міграції, підключення, очищення таблиць.
-// TEST_DATABASE_URL береться із середовища або з .env у корені репозиторію (вже задані змінні мають пріоритет).
-// Таблиці очищаються, тож база має закінчуватись на _test; без змінної тест пропускається.
-func testStore(t *testing.T) *store.Store {
-	t.Helper()
-	// Load зупиняється на першому відсутньому файлі, тому шляхи завантажуємо окремо.
-	_ = godotenv.Load("../../.env")
-	_ = godotenv.Load("../../../.env")
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	if dbURL != "" {
-		u, err := url.Parse(dbURL)
-		if err != nil {
-			t.Fatalf("TEST_DATABASE_URL не розбирається: %v", err)
-		}
-		if !strings.HasSuffix(u.Path, "_test") {
-			t.Fatalf("TEST_DATABASE_URL має вказувати на базу з суфіксом _test, а не %q", strings.TrimPrefix(u.Path, "/"))
-		}
-	}
-	if dbURL == "" {
-		t.Skip("TEST_DATABASE_URL не задано")
-	}
-	if err := db.Migrate(dbURL); err != nil {
-		t.Fatalf("міграції: %v", err)
-	}
-	pool, err := db.Open(context.Background(), dbURL)
-	if err != nil {
-		t.Fatalf("db: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(context.Background(), `TRUNCATE subjects, files RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-	return store.New(pool)
-}
 
 // fakeSecret імітує сиру помилку движка зі шляхом на диску: до клієнта вона потрапляти не повинна.
 const fakeSecret = `tesseract: C:\secret\scan.png: помилка`
@@ -137,7 +99,7 @@ func setupOCR(t *testing.T, fake *fakeEngine) (*gin.Engine, *store.Store, string
 	uploads := t.TempDir()
 	cfg := config.Config{UploadDir: uploads, MaxUploadBytes: 1 << 20}
 	worker, _ := startOCRWorker(t, st, fake)
-	return (&Handler{store: st, cfg: cfg, ocr: worker}).routes(), st, uploads
+	return NewRouter(st, cfg, nil, worker), st, uploads
 }
 
 // waitOCRStatus опитує GET /api/subjects, доки файл не отримає потрібний ocrStatus (до 5 с).
@@ -273,5 +235,106 @@ func TestOCRUncheckedFile(t *testing.T) {
 	wantStatus(t, w, http.StatusBadRequest)
 	if got := decode[map[string]string](t, w)["error"]; got != "файл завантажено до появи розпізнавання: завантажте його ще раз" {
 		t.Errorf("error %q", got)
+	}
+}
+
+// D-11: без воркера завантаження працює як раніше, а запуск розпізнавання відповідає 503.
+func TestOCRNotConfigured(t *testing.T) {
+	r, _ := setup(t)
+
+	f := uploadScan(t, r)
+	if f.HasText != nil || f.PageCount != nil || f.OCRStatus != nil {
+		t.Fatalf("очікували hasText, pageCount і ocrStatus null: %+v", f)
+	}
+
+	w := doJSON(r, "POST", ocrPath(f.ID), nil)
+	wantStatus(t, w, http.StatusServiceUnavailable)
+	if got := decode[map[string]string](t, w)["error"]; got != "розпізнавання не налаштоване" {
+		t.Errorf("error %q", got)
+	}
+}
+
+// OCR-03: POST відповідає одразу, а поки движок зайнятий, решта API працює.
+func TestOCRRunsInBackground(t *testing.T) {
+	gate := make(chan struct{})
+	fake := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 2}, gate: gate}
+	r, _, _ := setupOCR(t, fake)
+
+	w := doJSON(r, "POST", "/api/subjects", map[string]any{"name": "Скани"})
+	wantStatus(t, w, http.StatusCreated)
+	sub := decode[store.Subject](t, w)
+	w = doUpload(r, sub.ID, "скан.pdf", samplePDF)
+	wantStatus(t, w, http.StatusCreated)
+	f := decode[store.File](t, w)
+
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answered <- doJSON(r, "POST", ocrPath(f.ID), nil) }()
+	select {
+	case w = <-answered:
+		wantStatus(t, w, http.StatusAccepted)
+	case <-time.After(2 * time.Second):
+		t.Fatal("POST /ocr не відповів за 2 с, поки движок зайнятий")
+	}
+
+	// Дочекатись, доки воркер справді взяв сторінку і завис на ній.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(fake.pageCalls()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("воркер не почав розпізнавання за 5 с")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	w = doJSON(r, "GET", "/api/subjects", nil)
+	wantStatus(t, w, http.StatusOK)
+	running := false
+	for _, s := range decode[[]store.Subject](t, w) {
+		for _, sf := range s.Files {
+			if sf.ID == f.ID && sf.OCRStatus != nil && *sf.OCRStatus == store.OCRRunning {
+				running = true
+			}
+		}
+	}
+	if !running {
+		t.Errorf("очікували ocrStatus running: %s", w.Body.String())
+	}
+	wantStatus(t, doUpload(r, sub.ID, "інший.pdf", samplePDF), http.StatusCreated)
+
+	close(gate)
+	waitOCRStatus(t, r, f.ID, store.OCRDone)
+}
+
+// OCR-04: помилка движка стає короткою узагальненою фразою; повторний запуск доводить справу до кінця без дублів.
+func TestOCRFailureMessage(t *testing.T) {
+	fake := &fakeEngine{info: ocr.Info{HasText: false, PageCount: 3}, failPages: map[int]int{2: 1}}
+	r, st, _ := setupOCR(t, fake)
+
+	f := uploadScan(t, r)
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+
+	failed := waitOCRStatus(t, r, f.ID, store.OCRFailed)
+	if failed.OCRError == nil || *failed.OCRError != "не вдалося розпізнати сторінку 2" {
+		t.Fatalf("ocrError: %v", failed.OCRError)
+	}
+	w := doJSON(r, "GET", "/api/subjects", nil)
+	if strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("у відповіді витік внутрішній текст помилки: %s", w.Body.String())
+	}
+
+	pages, err := st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 1 || pages[0].Page != 1 {
+		t.Fatalf("після збою має бути лише сторінка 1 (D-08): %+v, %v", pages, err)
+	}
+
+	wantStatus(t, doJSON(r, "POST", ocrPath(f.ID), nil), http.StatusAccepted)
+	waitOCRStatus(t, r, f.ID, store.OCRDone)
+	pages, err = st.ListOCRPages(context.Background(), f.ID)
+	if err != nil || len(pages) != 3 {
+		t.Fatalf("очікували 3 сторінки без дублів: %+v, %v", pages, err)
+	}
+	for i, p := range pages {
+		if p.Page != i+1 {
+			t.Errorf("сторінка #%d має номер %d", i+1, p.Page)
+		}
 	}
 }

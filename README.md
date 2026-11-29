@@ -83,6 +83,9 @@ go test ./...
 | `AI_API_KEY` | — | ключ API (NVIDIA NIM: `nvapi-...`); без нього чат ШІ вимкнений, решта працює |
 | `AI_MODEL` | `meta/llama-3.3-70b-instruct` | ID моделі (див. build.nvidia.com) |
 | `AI_BASE_URL` | `https://integrate.api.nvidia.com/v1` | адреса OpenAI-сумісного API |
+| `TESSERACT_PATH` | `tesseract` | шлях до `tesseract.exe`, якщо його немає в PATH (зі скісними рисками: `C:/Program Files/Tesseract-OCR/tesseract.exe`) |
+| `POPPLER_PATH` | порожньо (PATH) | папка з `pdftoppm`, `pdftotext` і `pdfinfo` (наприклад, `C:/poppler/Library/bin`) |
+| `TESSDATA_PREFIX` | папка `tessdata` поруч із tesseract | необов'язково: папка з `ukr.traineddata` і `eng.traineddata`; її читає сам tesseract |
 
 ## ШІ (чат у правій колонці)
 
@@ -106,6 +109,42 @@ go test ./...
 твій ліміт видно у правому верхньому куті build.nvidia.com). При перевищенні чат покаже
 повідомлення про ліміт. Тріал не призначений для продакшену, і не пиши в чат конфіденційного.
 
+## Розпізнавання тексту (Tesseract)
+
+Скан без текстового шару можна розпізнати: у меню файлу з'являється «Розпізнати текст», і розпізнавання
+йде локально у фоні (мови `ukr+eng`). Документи нікуди не надсилаються.
+
+- Наявність тексту перевіряється по всьому документу під час завантаження: якщо текст є хоча б на одній
+  сторінці, розпізнавання не пропонується.
+- Файли, завантажені до появи цієї можливості, не перевірялись і розпізнавання не пропонують. Завантаж їх знову.
+- Бекенд **не запускається** без `tesseract` (з мовами `ukr` і `eng`), `pdftoppm`, `pdftotext` і `pdfinfo`:
+  замість тихої поломки він одразу друкує, чого бракує і яку змінну задати.
+
+Встановлення на Windows:
+
+1. Tesseract, збірка UB Mannheim (https://github.com/UB-Mannheim/tesseract/wiki, або
+   `winget install --id UB-Mannheim.TesseractOCR`). В інсталяторі в додаткових мовних даних познач Ukrainian.
+   Якщо `ukr` усе одно немає, поклади `ukr.traineddata` з https://github.com/tesseract-ocr/tessdata
+   у папку `tessdata` поруч із `tesseract.exe` (або задай `TESSDATA_PREFIX` на папку з `ukr.traineddata` і `eng.traineddata`).
+2. Poppler для Windows: архів із https://github.com/oschwartz10612/poppler-windows/releases розпакуй у
+   постійну папку; `pdftoppm.exe`, `pdftotext.exe` і `pdfinfo.exe` лежать у `Library/bin`.
+   `pdftotext`, що йде з Git Bash, це xpdf, а не Poppler, і не підходить.
+3. У `.env` у корені проєкту вкажи шляхи зі скісними рисками (так не потрібно міняти PATH):
+
+```
+TESSERACT_PATH=C:/Program Files/Tesseract-OCR/tesseract.exe
+POPPLER_PATH=C:/poppler/Library/bin
+```
+
+4. Перевір мови: `tesseract --list-langs` (повний шлях до `tesseract.exe`, якщо його немає в PATH) має показати `eng` і `ukr`.
+
+Тест справжнього движка (пропускається, доки інструментів немає):
+
+```
+cd backend
+go test ./internal/ocr -run TestTesseractIntegration -v
+```
+
 ## API
 
 | Метод | Шлях | Опис |
@@ -119,6 +158,7 @@ go test ./...
 | PATCH | `/api/files/:id` | перейменувати `{name}` |
 | DELETE | `/api/files/:id` | видалити файл |
 | GET | `/api/files/:id/content` | віддати PDF (підтримує Range) |
+| POST | `/api/files/:id/ocr` | запустити розпізнавання файлу без текстового шару, відповідь 202; стан у полях файлу `ocrStatus` / `ocrError` з `GET /api/subjects` |
 | POST | `/api/chat` | питання `{question, history?}` → `{answer}`; без `AI_API_KEY` — 503 |
 
 Помилки повертаються як `{"error": "..."}`.

@@ -3,3 +3,6 @@ dist/
 *.exe
 .env
 backend/uploads/
+
+# GSD planning docs (local-only)
+.planning/

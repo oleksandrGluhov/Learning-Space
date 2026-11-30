@@ -132,7 +132,7 @@ export default function SubjectItem({
               active={file.id === selectedFileId}
               mode={modeFor('file', file.id)}
               onSelect={() => onSelectFile(file.id)}
-              onMode={(m) => setMode(m, 'file', file.id)}
+              onMode={(m) => setMode('file', file.id, m)}
               onRename={async (name) => {
                 await api.renameFile(file.id, name)
                 clearMode()

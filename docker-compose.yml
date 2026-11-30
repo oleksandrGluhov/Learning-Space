@@ -18,5 +18,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # Одноразово створює окрему базу для тестів бекенду (перед кожним тестом її таблиці очищаються).
+  # Працює і на вже існуючому томі: якщо база є, нічого не робить.
+  db-test-init:
+    image: postgres:17-alpine
+    container_name: learnin-db-test-init
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        psql -h db -U ${POSTGRES_USER} -d postgres -tc
+        "SELECT 1 FROM pg_database WHERE datname='learnin_test'" | grep -q 1
+        || psql -h db -U ${POSTGRES_USER} -d postgres -c "CREATE DATABASE learnin_test"
+
 volumes:
   pgdata:

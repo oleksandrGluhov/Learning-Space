@@ -3,6 +3,7 @@ import { fileUrl } from './api.js'
 import Chat from './chat/Chat.jsx'
 import { MAX_CONTEXTS } from './chat/useChat.js'
 import SubjectMenu from './menu/SubjectMenu.jsx'
+import NoteView from './notes/NoteView.jsx'
 import PdfViewer from './PdfViewer.jsx'
 import usePersistedState from './usePersistedState.js'
 import useSubjects from './useSubjects.js'
@@ -12,6 +13,16 @@ export default function App() {
   const subjectsApi = useSubjects()
   const { subjects } = subjectsApi
   const [selectedFileId, setSelectedFileId] = usePersistedState('learnin.selectedFileId', null)
+  // Відкрита нотатка заступає PDF у центральній колонці; вибір файлу її закриває.
+  // selectedFileId при цьому лишається: чат далі знає, з яким документом працює користувач.
+  const [selectedNoteId, setSelectedNoteId] = usePersistedState('learnin.selectedNoteId', null)
+  // Лічильник: зростає, коли модель створила нотатку, і меню перезавантажує їх
+  const [notesVersion, setNotesVersion] = useState(0)
+
+  const selectFile = (id) => {
+    setSelectedFileId(id)
+    setSelectedNoteId(null)
+  }
   // Фрагменти документа, додані кнопкою «Додати контекст»; йдуть із наступним питанням у чат
   const [contexts, setContexts] = useState([])
 
@@ -43,11 +54,21 @@ export default function App() {
   return (
     <div className="layout">
       <aside className="column column--left">
-        <SubjectMenu api={subjectsApi} selectedFileId={selectedFileId} onSelectFile={setSelectedFileId} />
+        <SubjectMenu
+          api={subjectsApi}
+          selectedFileId={selectedFileId}
+          onSelectFile={selectFile}
+          notesVersion={notesVersion}
+          selectedNoteId={selectedNoteId}
+          onSelectNote={setSelectedNoteId}
+          onNoteRemoved={(id) => setSelectedNoteId((cur) => (cur === id ? null : cur))}
+        />
       </aside>
 
       <main className="column column--center">
-        {selectedFile ? (
+        {selectedNoteId !== null ? (
+          <NoteView key={selectedNoteId} noteId={selectedNoteId} onClose={() => setSelectedNoteId(null)} />
+        ) : selectedFile ? (
           <>
             <p className="file-title">{selectedFile.name}</p>
             {/* key скидає зум і стан в’ювера при зміні файлу */}
@@ -66,6 +87,8 @@ export default function App() {
       <aside className="column column--right">
         <Chat
           contexts={contexts}
+          fileId={selectedFile?.id ?? null}
+          onNotesCreated={() => setNotesVersion((v) => v + 1)}
           onRemoveContext={(id) => setContexts((prev) => prev.filter((c) => c.id !== id))}
           onClearContexts={() => setContexts([])}
         />

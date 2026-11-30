@@ -16,8 +16,11 @@ function buildHistory(messages) {
   return history
 }
 
-/** Одна спільна розмова з моделлю. Історія зберігається в localStorage. */
-export default function useChat() {
+/**
+ * Одна спільна розмова з моделлю. Історія зберігається в localStorage.
+ * fileId — відкритий файл (може бути null); onNotesCreated(notes) викликається, коли модель створила нотатки.
+ */
+export default function useChat({ fileId = null, onNotesCreated } = {}) {
   const [messages, setMessages] = usePersistedState('learnin.chat', [])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(null)
@@ -36,8 +39,9 @@ export default function useChat() {
     setError(null)
     setMessages((prev) => [...prev, { role: 'user', text: question, contexts }].slice(-MAX_MESSAGES))
     try {
-      const { answer } = await api.askChat(question, contexts, history, controller.signal)
+      const { answer, createdNotes } = await api.askChat(question, contexts, history, fileId, controller.signal)
       setMessages((prev) => [...prev, { role: 'model', text: answer }].slice(-MAX_MESSAGES))
+      if (createdNotes?.length) onNotesCreated?.(createdNotes)
     } catch (err) {
       if (err.name === 'AbortError') return
       setError(err.message)

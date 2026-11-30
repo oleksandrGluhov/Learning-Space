@@ -15,9 +15,10 @@ function ContextCard({ text, onRemove }) {
   )
 }
 
-// Чат із моделлю. Від файлів і предметів не залежить; фрагменти документа приходять пропсами.
-export default function Chat({ contexts, onRemoveContext, onClearContexts }) {
-  const { messages, pending, error, ask, clear } = useChat()
+// Чат із моделлю. Фрагменти документа приходять пропсами; fileId — відкритий файл, щоб модель знала,
+// про який документ і предмет мова; onNotesCreated — модель створила нотатки (оновити список).
+export default function Chat({ contexts, fileId, onRemoveContext, onClearContexts, onNotesCreated }) {
+  const { messages, pending, error, ask, clear } = useChat({ fileId, onNotesCreated })
   const [draft, setDraft] = useState('')
   const listRef = useRef(null)
 

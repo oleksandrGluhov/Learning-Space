@@ -264,6 +264,65 @@ body {
   font-size: 13px;
 }
 
+/* Нотатки предмета в меню */
+.menu-notes__title {
+  margin: 8px 0 2px 8px;
+  color: #6b7280;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Перегляд нотатки в центральній колонці */
+.note-view {
+  max-width: 720px;
+  line-height: 1.6;
+}
+
+.note-view__title {
+  margin: 0 0 16px;
+  font-size: 24px;
+}
+
+.note-view__body h1,
+.note-view__body h2,
+.note-view__body h3 {
+  margin: 20px 0 8px;
+  line-height: 1.3;
+}
+
+.note-view__body p,
+.note-view__body ul,
+.note-view__body ol {
+  margin: 0 0 12px;
+}
+
+.note-view__body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #e8eaf0;
+  font-size: 0.9em;
+}
+
+.note-view__body pre {
+  padding: 12px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: #e8eaf0;
+}
+
+.note-view__body pre code {
+  padding: 0;
+  background: none;
+}
+
+.note-view__body blockquote {
+  margin: 0 0 12px;
+  padding-left: 12px;
+  border-left: 3px solid #c5cad6;
+  color: #4b5563;
+}
+
 /* Інлайн-поле введення */
 .menu-inline {
   padding: 2px 0;

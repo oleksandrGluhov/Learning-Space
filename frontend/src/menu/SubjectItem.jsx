@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import NoteList from '../notes/NoteList.jsx'
 import ConfirmDelete from './ConfirmDelete.jsx'
 import FileItem from './FileItem.jsx'
 import InlineInput from './InlineInput.jsx'
@@ -59,6 +60,10 @@ export default function SubjectItem({
   api,
   selectedFileId,
   onSelectFile,
+  notesVersion,
+  selectedNoteId,
+  onSelectNote,
+  onNoteRemoved,
 }) {
   const mode = modeFor('subject', subject.id)
   const clearMode = () => setMode() // без аргументів — закрити редактор
@@ -144,6 +149,13 @@ export default function SubjectItem({
               const created = await api.addFile(subject.id, f)
               onSelectFile(created.id)
             }}
+          />
+          <NoteList
+            subjectId={subject.id}
+            version={notesVersion}
+            selectedNoteId={selectedNoteId}
+            onSelectNote={onSelectNote}
+            onRemoved={onNoteRemoved}
           />
         </ul>
       )}

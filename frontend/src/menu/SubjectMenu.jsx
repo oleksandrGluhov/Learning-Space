@@ -5,9 +5,19 @@ import SubjectItem from './SubjectItem.jsx'
 
 /**
  * Ліве меню: предмети і файли в них.
- * `api` — результат useSubjects(); `selectedFileId` / `onSelectFile` — який файл відкрито.
+ * `api` — результат useSubjects(); `selectedFileId` / `onSelectFile` — який файл відкрито;
+ * `selectedNoteId` / `onSelectNote` — яку нотатку відкрито; `notesVersion` — лічильник, зміна якого
+ * перезавантажує нотатки; `onNoteRemoved(id)` — нотатку видалено.
  */
-export default function SubjectMenu({ api, selectedFileId, onSelectFile }) {
+export default function SubjectMenu({
+  api,
+  selectedFileId,
+  onSelectFile,
+  notesVersion,
+  selectedNoteId,
+  onSelectNote,
+  onNoteRemoved,
+}) {
   const { subjects, loading, error, reload } = api
 
   // null = стан ще не збережено → усі предмети розгорнуті
@@ -62,6 +72,10 @@ export default function SubjectMenu({ api, selectedFileId, onSelectFile }) {
               api={api}
               selectedFileId={selectedFileId}
               onSelectFile={onSelectFile}
+              notesVersion={notesVersion}
+              selectedNoteId={selectedNoteId}
+              onSelectNote={onSelectNote}
+              onNoteRemoved={onNoteRemoved}
             />
           ))}
         </ul>

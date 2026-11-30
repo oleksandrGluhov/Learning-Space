@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"learnin-space/internal/ai"
+	"learnin-space/internal/store"
 )
 
 const (
@@ -44,6 +47,43 @@ type chatRequest struct {
 	Question string        `json:"question"`
 	Contexts []string      `json:"contexts"`
 	History  []chatMessage `json:"history"`
+	FileID   *int64        `json:"fileId"` // відкритий у переглядачі файл, якщо є
+}
+
+// openContext — файл, який користувач зараз читає, і його предмет.
+type openContext struct {
+	file    store.File
+	subject store.Subject
+}
+
+// loadOpenContext шукає відкритий файл і його предмет. Якщо файлу немає (застарілий id у браузері)
+// або база недоступна, чат працює без цього контексту, тож повертає nil.
+func (h *Handler) loadOpenContext(ctx context.Context, fileID *int64) *openContext {
+	if h.store == nil || fileID == nil {
+		return nil
+	}
+	f, err := h.store.GetFile(ctx, *fileID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("чат: не вдалося прочитати файл %d: %v", *fileID, err)
+		}
+		return nil
+	}
+	sub, err := h.store.GetSubject(ctx, f.SubjectID)
+	if err != nil {
+		log.Printf("чат: не вдалося прочитати предмет %d: %v", f.SubjectID, err)
+		return nil
+	}
+	return &openContext{file: f, subject: sub}
+}
+
+// systemFor дописує до інструкції, який файл і предмет відкриті.
+func systemFor(oc *openContext) string {
+	if oc == nil {
+		return systemPrompt
+	}
+	return fmt.Sprintf("%s\n\nКористувач зараз відкрив файл «%s» (id %d) з предмета «%s».",
+		systemPrompt, oc.file.Name, oc.file.ID, oc.subject.Name)
 }
 
 func (h *Handler) chat(c *gin.Context) {
@@ -63,15 +103,30 @@ func (h *Handler) chat(c *gin.Context) {
 		return
 	}
 
-	answer, ok := h.generate(c, ai.Request{
-		System:  systemPrompt,
+	oc := h.loadOpenContext(c.Request.Context(), req.FileID)
+	aiReq := ai.Request{
+		System:  systemFor(oc),
 		History: cleanHistory(req.History),
 		Prompt:  withContexts(question, req.Contexts),
-	})
+	}
+	// Інструменти працюють з базою; без неї (тести чату) модель відповідає без них.
+	created := []store.Note{}
+	var tools *chatTools
+	if h.store != nil {
+		tools = h.newChatTools(oc)
+		aiReq.System += toolsPrompt
+		aiReq.Tools = tools.defs()
+		aiReq.RunTool = tools.run
+	}
+	answer, ok := h.generate(c, aiReq)
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"answer": answer})
+	if tools != nil && tools.created != nil {
+		created = tools.created
+	}
+	// createdNotes потрібні фронтенду, щоб оновити список нотаток.
+	c.JSON(http.StatusOK, gin.H{"answer": answer, "createdNotes": created})
 }
 
 // withContexts додає до питання виділені користувачем фрагменти документа.

@@ -49,8 +49,15 @@ func TestChat(t *testing.T) {
 		},
 	})
 	wantStatus(t, w, http.StatusOK)
-	if got := decode[map[string]string](t, w)["answer"]; got != "Відповідь моделі" {
-		t.Errorf("answer %q", got)
+	res := decode[struct {
+		Answer       string `json:"answer"`
+		CreatedNotes []any  `json:"createdNotes"`
+	}](t, w)
+	if res.Answer != "Відповідь моделі" {
+		t.Errorf("answer %q", res.Answer)
+	}
+	if res.CreatedNotes == nil || len(res.CreatedNotes) != 0 {
+		t.Errorf("createdNotes має бути порожнім масивом, а не null: %q", w.Body.String())
 	}
 	if fake.got.Prompt != "Що таке інтеграл?" || len(fake.got.History) != 2 || fake.got.System == "" {
 		t.Errorf("запит до моделі: %+v", fake.got)
@@ -175,7 +182,9 @@ func TestChatConversation(t *testing.T) {
 			"history":  history,
 		})
 		wantStatus(t, w, http.StatusOK)
-		answer := decode[map[string]string](t, w)["answer"]
+		answer := decode[struct {
+			Answer string `json:"answer"`
+		}](t, w).Answer
 
 		dialog.WriteString("[Користувач]\n" + withContexts(turn.text, turn.contexts) + "\n\n[Асистент]\n")
 		if i == len(conversationScript)-1 {

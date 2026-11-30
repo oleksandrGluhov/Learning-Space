@@ -79,6 +79,22 @@ func (s *Store) CreateSubject(ctx context.Context, name string, color *string) (
 	return sub, nil
 }
 
+// GetSubject повертає предмет без файлів (для підказки моделі й прив'язки нотаток).
+func (s *Store) GetSubject(ctx context.Context, id int64) (Subject, error) {
+	var sub Subject
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, name, color, position, created_at FROM subjects WHERE id = $1`, id,
+	).Scan(&sub.ID, &sub.Name, &sub.Color, &sub.Position, &sub.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Subject{}, ErrNotFound
+		}
+		return Subject{}, err
+	}
+	sub.Files = []File{}
+	return sub, nil
+}
+
 func (s *Store) SubjectExists(ctx context.Context, id int64) (bool, error) {
 	var exists bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subjects WHERE id = $1)`, id).Scan(&exists)

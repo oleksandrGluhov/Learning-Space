@@ -15,6 +15,7 @@ import (
 	"learnin-space/internal/config"
 	"learnin-space/internal/ocr"
 	"learnin-space/internal/store"
+	"learnin-space/internal/textlayer"
 )
 
 type Handler struct {
@@ -22,13 +23,14 @@ type Handler struct {
 	cfg   config.Config
 	ai    ai.Client   // nil, якщо AI_API_KEY не задано
 	ocr   *ocr.Worker // nil вимикає розпізнавання
+	pdf   pdfWords    // текст зі сторінок PDF для інструментів ШІ
 }
 
 // NewRouter збирає всі маршрути. aiClient і ocrWorker можуть бути nil: без aiClient ендпоінти ШІ
 // відповідають 503; без ocrWorker завантажені файли не перевіряються на текст,
 // а POST /api/files/:id/ocr відповідає 503.
 func NewRouter(s *store.Store, cfg config.Config, aiClient ai.Client, ocrWorker *ocr.Worker) *gin.Engine {
-	h := &Handler{store: s, cfg: cfg, ai: aiClient, ocr: ocrWorker}
+	h := &Handler{store: s, cfg: cfg, ai: aiClient, ocr: ocrWorker, pdf: textlayer.NewPoppler(cfg.PopplerPath)}
 	return h.routes()
 }
 
@@ -55,6 +57,10 @@ func (h *Handler) routes() *gin.Engine {
 		api.POST("/files/:id/ocr", h.startOCR)
 
 		api.DELETE("/highlights/:id", h.deleteHighlight)
+
+		api.GET("/subjects/:id/notes", h.listNotes)
+		api.GET("/notes/:id", h.getNote)
+		api.DELETE("/notes/:id", h.deleteNote)
 
 		api.POST("/chat", h.chat)
 	}
